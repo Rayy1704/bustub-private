@@ -247,3 +247,7 @@ docs/dev
 
 # LLM Stuff
 .aider*
+
+# Local test database files
+*.bustub
+*.bustub.log
