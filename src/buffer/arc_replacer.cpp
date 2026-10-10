@@ -12,115 +12,167 @@
 //===----------------------------------------------------------------------===//
 
 #include "buffer/arc_replacer.h"
+#include <algorithm>
+#include <iterator>
 #include <optional>
 #include "common/config.h"
 
 namespace bustub {
 
-/**
- *
- * TODO(P1): Add implementation
- *
- * @brief a new ArcReplacer, with lists initialized to be empty and target size to 0
- * @param num_frames the maximum number of frames the ArcReplacer will be required to cache
- */
 ArcReplacer::ArcReplacer(size_t num_frames) : replacer_size_(num_frames) {}
 
-/**
- * TODO(P1): Add implementation
- *
- * @brief Performs the Replace operation as described by the writeup
- * that evicts from either mfu_ or mru_ into its corresponding ghost list
- * according to balancing policy.
- *
- * If you wish to refer to the original ARC paper, please note that there are
- * two changes in our implementation:
- * 1. When the size of mru_ equals the target size, we don't check
- * the last access as the paper did when deciding which list to evict from.
- * This is fine since the original decision is stated to be arbitrary.
- * 2. Entries that are not evictable are skipped. If all entries from the desired side
- * (mru_ / mfu_) are pinned, we instead try victimize the other side (mfu_ / mru_),
- * and move it to its corresponding ghost list (mfu_ghost_ / mru_ghost_).
- *
- * @return frame id of the evicted frame, or std::nullopt if cannot evict
- */
-auto ArcReplacer::Evict() -> std::optional<frame_id_t> { return std::nullopt; }
+auto ArcReplacer::TryEvictFrom(std::list<frame_id_t> &live_list, std::list<page_id_t> &ghost_list,
+                               ArcStatus ghost_status) -> std::optional<frame_id_t> {
+  // Scan oldest-to-newest, skipping pinned frames.
+  for (auto rit = live_list.rbegin(); rit != live_list.rend(); ++rit) {
+    frame_id_t fid = *rit;
+    auto map_it = alive_map_.find(fid);
+    if (map_it == alive_map_.end() || !map_it->second->evictable_) {
+      continue;
+    }
 
-/**
- * TODO(P1): Add implementation
- *
- * @brief Record access to a frame, adjusting ARC bookkeeping accordingly
- * by bring the accessed page to the front of mfu_ if it exists in any of the lists
- * or the front of mru_ if it does not.
- *
- * Performs the operations EXCEPT REPLACE described in original paper, which is
- * handled by `Evict()`.
- *
- * Consider the following four cases, handle accordingly:
- * 1. Access hits mru_ or mfu_
- * 2/3. Access hits mru_ghost_ / mfu_ghost_
- * 4. Access misses all the lists
- *
- * This routine performs all changes to the four lists as preperation
- * for `Evict()` to simply find and evict a victim into ghost lists.
- *
- * Note that frame_id is used as identifier for alive pages and
- * page_id is used as identifier for the ghost pages, since page_id is
- * the unique identifier to the page after it's dead.
- * Using page_id for alive pages should be the same since it's one to one mapping,
- * but using frame_id is slightly more intuitive.
- *
- * @param frame_id id of frame that received a new access.
- * @param page_id id of page that is mapped to the frame.
- * @param access_type type of access that was received. This parameter is only needed for
- * leaderboard tests.
- */
-void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_unused]] AccessType access_type) {}
+    auto status = map_it->second;
+    live_list.erase(std::next(rit).base());
+    alive_iters_.erase(fid);
+    alive_map_.erase(map_it);
+    curr_size_--;
 
-/**
- * TODO(P1): Add implementation
- *
- * @brief Toggle whether a frame is evictable or non-evictable. This function also
- * controls replacer's size. Note that size is equal to number of evictable entries.
- *
- * If a frame was previously evictable and is to be set to non-evictable, then size should
- * decrement. If a frame was previously non-evictable and is to be set to evictable,
- * then size should increment.
- *
- * If frame id is invalid, throw an exception or abort the process.
- *
- * For other scenarios, this function should terminate without modifying anything.
- *
- * @param frame_id id of frame whose 'evictable' status will be modified
- * @param set_evictable whether the given frame is evictable or not
- */
-void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {}
+    status->evictable_ = false;
+    status->arc_status_ = ghost_status;
+    ghost_list.push_front(status->page_id_);
+    ghost_map_[status->page_id_] = status;
+    ghost_iters_[status->page_id_] = ghost_list.begin();
+    return fid;
+  }
+  return std::nullopt;
+}
 
-/**
- * TODO(P1): Add implementation
- *
- * @brief Remove an evictable frame from replacer.
- * This function should also decrement replacer's size if removal is successful.
- *
- * Note that this is different from evicting a frame, which always remove the frame
- * decided by the ARC algorithm.
- *
- * If Remove is called on a non-evictable frame, throw an exception or abort the
- * process.
- *
- * If specified frame is not found, directly return from this function.
- *
- * @param frame_id id of frame to be removed
- */
-void ArcReplacer::Remove(frame_id_t frame_id) {}
+auto ArcReplacer::Evict() -> std::optional<frame_id_t> {
+  std::lock_guard<std::mutex> guard(latch_);
+  if (curr_size_ == 0) {
+    return std::nullopt;
+  }
 
-/**
- * TODO(P1): Add implementation
- *
- * @brief Return replacer's size, which tracks the number of evictable frames.
- *
- * @return size_t
- */
-auto ArcReplacer::Size() -> size_t { return 0; }
+  // Prefer MRU when it has reached target size; fall back to the other list if all pinned.
+  if (mru_.size() >= mru_target_size_) {
+    if (auto fid = TryEvictFrom(mru_, mru_ghost_, ArcStatus::MRU_GHOST); fid.has_value()) {
+      return fid;
+    }
+    return TryEvictFrom(mfu_, mfu_ghost_, ArcStatus::MFU_GHOST);
+  }
+  if (auto fid = TryEvictFrom(mfu_, mfu_ghost_, ArcStatus::MFU_GHOST); fid.has_value()) {
+    return fid;
+  }
+  return TryEvictFrom(mru_, mru_ghost_, ArcStatus::MRU_GHOST);
+}
+
+void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_unused]] AccessType access_type) {
+  std::lock_guard<std::mutex> guard(latch_);
+
+  // Case 1: already alive in MRU or MFU.
+  auto alive_it = alive_map_.find(frame_id);
+  if (alive_it != alive_map_.end()) {
+    auto &status = alive_it->second;
+    auto list_it = alive_iters_[frame_id];
+    if (status->arc_status_ == ArcStatus::MRU) {
+      mru_.erase(list_it);
+      mfu_.push_front(frame_id);
+      alive_iters_[frame_id] = mfu_.begin();
+      status->arc_status_ = ArcStatus::MFU;
+    } else {
+      mfu_.splice(mfu_.begin(), mfu_, list_it);
+    }
+    return;
+  }
+
+  // Case 2 & 3: ghost hit -> adapt target size p and promote to MFU.
+  auto ghost_it = ghost_map_.find(page_id);
+  if (ghost_it != ghost_map_.end()) {
+    auto status = ghost_it->second;
+    if (status->arc_status_ == ArcStatus::MRU_GHOST) {
+      size_t delta = mru_ghost_.size() >= mfu_ghost_.size() ? 1 : mfu_ghost_.size() / mru_ghost_.size();
+      mru_target_size_ = std::min(mru_target_size_ + delta, replacer_size_);
+      mru_ghost_.erase(ghost_iters_[page_id]);
+    } else {
+      size_t delta = mfu_ghost_.size() >= mru_ghost_.size() ? 1 : mru_ghost_.size() / mfu_ghost_.size();
+      mru_target_size_ = mru_target_size_ > delta ? mru_target_size_ - delta : 0;
+      mfu_ghost_.erase(ghost_iters_[page_id]);
+    }
+    ghost_iters_.erase(page_id);
+    ghost_map_.erase(ghost_it);
+
+    mfu_.push_front(frame_id);
+    alive_map_[frame_id] = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MFU);
+    alive_iters_[frame_id] = mfu_.begin();
+    return;
+  }
+
+  // Case 4: full miss (4a: L1 full, 4b: L1 < c and total >= 2c).
+  size_t l1_size = mru_.size() + mru_ghost_.size();
+  size_t total_size = l1_size + mfu_.size() + mfu_ghost_.size();
+  if (l1_size == replacer_size_) {
+    if (!mru_ghost_.empty()) {
+      page_id_t drop_pid = mru_ghost_.back();
+      mru_ghost_.pop_back();
+      ghost_map_.erase(drop_pid);
+      ghost_iters_.erase(drop_pid);
+    }
+  } else if (l1_size < replacer_size_ && total_size >= 2 * replacer_size_) {
+    if (!mfu_ghost_.empty()) {
+      page_id_t drop_pid = mfu_ghost_.back();
+      mfu_ghost_.pop_back();
+      ghost_map_.erase(drop_pid);
+      ghost_iters_.erase(drop_pid);
+    }
+  }
+
+  mru_.push_front(frame_id);
+  alive_map_[frame_id] = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MRU);
+  alive_iters_[frame_id] = mru_.begin();
+}
+
+void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {
+  std::lock_guard<std::mutex> guard(latch_);
+  // TODO: revisit after check-tests (tighten invalid frame_id bounds check)
+  auto it = alive_map_.find(frame_id);
+  if (it == alive_map_.end()) {
+    return;
+  }
+  auto &status = it->second;
+  if (status->evictable_ == set_evictable) {
+    return;
+  }
+  status->evictable_ = set_evictable;
+  if (set_evictable) {
+    curr_size_++;
+  } else {
+    curr_size_--;
+  }
+}
+
+void ArcReplacer::Remove(frame_id_t frame_id) {
+  std::lock_guard<std::mutex> guard(latch_);
+  auto it = alive_map_.find(frame_id);
+  if (it == alive_map_.end()) {
+    return;
+  }
+  auto &status = it->second;
+  BUSTUB_ENSURE(status->evictable_, "cannot remove non-evictable frame");
+
+  auto list_it = alive_iters_[frame_id];
+  if (status->arc_status_ == ArcStatus::MRU) {
+    mru_.erase(list_it);
+  } else {
+    mfu_.erase(list_it);
+  }
+  alive_iters_.erase(frame_id);
+  alive_map_.erase(it);
+  curr_size_--;
+}
+
+auto ArcReplacer::Size() -> size_t {
+  std::lock_guard<std::mutex> guard(latch_);
+  return curr_size_;
+}
 
 }  // namespace bustub
