@@ -37,12 +37,19 @@ void DiskScheduler::Schedule(std::vector<DiskRequest> &requests) {
 }
 
 void DiskScheduler::StartWorkerThread() {
-  // TODO: wire up DiskManager ReadPage/WritePage dispatch in worker loop
   while (true) {
-    auto req = request_queue_.Get();
-    if (!req.has_value()) {
+    auto req_opt = request_queue_.Get();
+    if (!req_opt.has_value()) {
       break;
     }
+
+    DiskRequest req = std::move(*req_opt);
+    if (req.is_write_) {
+      disk_manager_->WritePage(req.page_id_, req.data_);
+    } else {
+      disk_manager_->ReadPage(req.page_id_, req.data_);
+    }
+    req.callback_.set_value(true);
   }
 }
 
