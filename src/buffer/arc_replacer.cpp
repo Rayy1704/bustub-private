@@ -39,6 +39,13 @@ auto ArcReplacer::TryEvictFrom(std::list<frame_id_t> &live_list, std::list<page_
 
     status->evictable_ = false;
     status->arc_status_ = ghost_status;
+    // Defensive cleanup in case page_id already had a stale ghost entry.
+    if (auto stale_it = ghost_map_.find(status->page_id_); stale_it != ghost_map_.end()) {
+      auto &stale_list = stale_it->second->arc_status_ == ArcStatus::MRU_GHOST ? mru_ghost_ : mfu_ghost_;
+      stale_list.erase(ghost_iters_[status->page_id_]);
+      ghost_iters_.erase(status->page_id_);
+      ghost_map_.erase(stale_it);
+    }
     ghost_list.push_front(status->page_id_);
     ghost_map_[status->page_id_] = status;
     ghost_iters_[status->page_id_] = ghost_list.begin();
@@ -68,6 +75,9 @@ auto ArcReplacer::Evict() -> std::optional<frame_id_t> {
 
 void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_unused]] AccessType access_type) {
   std::lock_guard<std::mutex> guard(latch_);
+  if (replacer_size_ == 0) {
+    return;
+  }
 
   // Case 1: already alive in MRU or MFU.
   auto alive_it = alive_map_.find(frame_id);
@@ -110,7 +120,7 @@ void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_u
   // Case 4: full miss (4a: L1 full, 4b: L1 < c and total >= 2c).
   size_t l1_size = mru_.size() + mru_ghost_.size();
   size_t total_size = l1_size + mfu_.size() + mfu_ghost_.size();
-  if (l1_size == replacer_size_) {
+  if (l1_size >= replacer_size_) {
     if (!mru_ghost_.empty()) {
       page_id_t drop_pid = mru_ghost_.back();
       mru_ghost_.pop_back();
@@ -133,7 +143,7 @@ void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_u
 
 void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {
   std::lock_guard<std::mutex> guard(latch_);
-  // TODO: revisit after check-tests (tighten invalid frame_id bounds check)
+  BUSTUB_ENSURE(frame_id >= 0 && static_cast<size_t>(frame_id) <= replacer_size_, "invalid frame id");
   auto it = alive_map_.find(frame_id);
   if (it == alive_map_.end()) {
     return;
