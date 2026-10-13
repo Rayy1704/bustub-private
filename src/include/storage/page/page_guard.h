@@ -13,6 +13,7 @@
 #pragma once
 
 #include <memory>
+#include <shared_mutex>
 
 #include "buffer/arc_replacer.h"
 #include "buffer/buffer_pool_manager.h"
@@ -72,7 +73,7 @@ class ReadPageGuard {
                          std::shared_ptr<std::mutex> bpm_latch, std::shared_ptr<DiskScheduler> disk_scheduler);
 
   /** @brief The page ID of the page we are guarding. */
-  page_id_t page_id_;
+  page_id_t page_id_{INVALID_PAGE_ID};
 
   /**
    * @brief The frame that holds the page this guard is protecting.
@@ -116,12 +117,7 @@ class ReadPageGuard {
    */
   bool is_valid_{false};
 
-  /**
-   * TODO(P1): You may add any fields under here that you think are necessary.
-   *
-   * If you want extra (nonexistent) style points, and you want to be extra fancy, then you can look into the
-   * `std::shared_lock` type and use that for the latching mechanism instead of manually calling `lock` and `unlock`.
-   */
+  std::shared_lock<std::shared_mutex> read_lock_;
 };
 
 /**
@@ -179,7 +175,7 @@ class WritePageGuard {
                           std::shared_ptr<std::mutex> bpm_latch, std::shared_ptr<DiskScheduler> disk_scheduler);
 
   /** @brief The page ID of the page we are guarding. */
-  page_id_t page_id_;
+  page_id_t page_id_{INVALID_PAGE_ID};
 
   /**
    * @brief The frame that holds the page this guard is protecting.
@@ -222,13 +218,6 @@ class WritePageGuard {
    * or `Drop()` invalid members, causing a segmentation fault.
    */
   bool is_valid_{false};
-
-  /**
-   * TODO(P1): You may add any fields under here that you think are necessary.
-   *
-   * If you want extra (nonexistent) style points, and you want to be extra fancy, then you can look into the
-   * `std::unique_lock` type and use that for the latching mechanism instead of manually calling `lock` and `unlock`.
-   */
 };
 
 }  // namespace bustub
