@@ -336,6 +336,9 @@ void BufferPoolManager::FlushAllPagesUnsafe() {
   }
 
   for (auto &[pid, frame] : entries) {
+    if (!frame->is_dirty_) {
+      continue;
+    }
     frame->is_dirty_ = false;
     WriteBackFrame(pid, frame.get());
   }
