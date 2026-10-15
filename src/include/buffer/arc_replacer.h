@@ -87,7 +87,7 @@ class ArcReplacer {
   std::unordered_map<frame_id_t, std::list<frame_id_t>::iterator> alive_iters_;
   std::unordered_map<page_id_t, std::list<page_id_t>::iterator> ghost_iters_;
 
-  auto TryEvictFrom(std::list<frame_id_t> &live_list, std::list<page_id_t> &ghost_list, ArcStatus ghost_status)
+  auto TryEvictFrom(std::list<frame_id_t> *live_list, std::list<page_id_t> *ghost_list, ArcStatus ghost_status)
       -> std::optional<frame_id_t>;
 };
 

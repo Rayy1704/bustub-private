@@ -100,7 +100,7 @@ void ReadPageGuard::Drop() {
   }
 
   {
-    std::lock_guard<std::mutex> guard(*bpm_latch_);
+    std::scoped_lock<std::mutex> guard(*bpm_latch_);
     if (frame_->pin_count_.fetch_sub(1) == 1) {
       replacer_->SetEvictable(frame_->frame_id_, true);
     }

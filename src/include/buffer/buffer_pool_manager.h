@@ -157,6 +157,6 @@ class BufferPoolManager {
   LogManager *log_manager_ __attribute__((__unused__));
 
   auto GrabFrameForPage(page_id_t page_id, AccessType access_type) -> std::shared_ptr<FrameHeader>;
-  void WriteBackFrame(page_id_t page_id, char *data);
+  void WriteBackFrame(page_id_t page_id, FrameHeader *frame);
 };
 }  // namespace bustub

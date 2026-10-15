@@ -19,7 +19,7 @@
 namespace bustub {
 
 DiskScheduler::DiskScheduler(DiskManager *disk_manager) : disk_manager_(disk_manager) {
-  background_thread_.emplace([&] { StartWorkerThread(); });
+  background_thread_.emplace([&]() -> void { StartWorkerThread(); });
 }
 
 DiskScheduler::~DiskScheduler() {

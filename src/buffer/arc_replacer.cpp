@@ -21,10 +21,10 @@ namespace bustub {
 
 ArcReplacer::ArcReplacer(size_t num_frames) : replacer_size_(num_frames) {}
 
-auto ArcReplacer::TryEvictFrom(std::list<frame_id_t> &live_list, std::list<page_id_t> &ghost_list,
+auto ArcReplacer::TryEvictFrom(std::list<frame_id_t> *live_list, std::list<page_id_t> *ghost_list,
                                ArcStatus ghost_status) -> std::optional<frame_id_t> {
   // Scan oldest-to-newest, skipping pinned frames.
-  for (auto rit = live_list.rbegin(); rit != live_list.rend(); ++rit) {
+  for (auto rit = live_list->rbegin(); rit != live_list->rend(); ++rit) {
     frame_id_t fid = *rit;
     auto map_it = alive_map_.find(fid);
     if (map_it == alive_map_.end() || !map_it->second->evictable_) {
@@ -32,7 +32,7 @@ auto ArcReplacer::TryEvictFrom(std::list<frame_id_t> &live_list, std::list<page_
     }
 
     auto status = map_it->second;
-    live_list.erase(std::next(rit).base());
+    live_list->erase(std::next(rit).base());
     alive_iters_.erase(fid);
     alive_map_.erase(map_it);
     curr_size_--;
@@ -46,35 +46,35 @@ auto ArcReplacer::TryEvictFrom(std::list<frame_id_t> &live_list, std::list<page_
       ghost_iters_.erase(status->page_id_);
       ghost_map_.erase(stale_it);
     }
-    ghost_list.push_front(status->page_id_);
+    ghost_list->push_front(status->page_id_);
     ghost_map_[status->page_id_] = status;
-    ghost_iters_[status->page_id_] = ghost_list.begin();
+    ghost_iters_[status->page_id_] = ghost_list->begin();
     return fid;
   }
   return std::nullopt;
 }
 
 auto ArcReplacer::Evict() -> std::optional<frame_id_t> {
-  std::lock_guard<std::mutex> guard(latch_);
+  std::scoped_lock<std::mutex> guard(latch_);
   if (curr_size_ == 0) {
     return std::nullopt;
   }
 
   // Prefer MRU when it has reached target size; fall back to the other list if all pinned.
   if (mru_.size() >= mru_target_size_) {
-    if (auto fid = TryEvictFrom(mru_, mru_ghost_, ArcStatus::MRU_GHOST); fid.has_value()) {
+    if (auto fid = TryEvictFrom(&mru_, &mru_ghost_, ArcStatus::MRU_GHOST); fid.has_value()) {
       return fid;
     }
-    return TryEvictFrom(mfu_, mfu_ghost_, ArcStatus::MFU_GHOST);
+    return TryEvictFrom(&mfu_, &mfu_ghost_, ArcStatus::MFU_GHOST);
   }
-  if (auto fid = TryEvictFrom(mfu_, mfu_ghost_, ArcStatus::MFU_GHOST); fid.has_value()) {
+  if (auto fid = TryEvictFrom(&mfu_, &mfu_ghost_, ArcStatus::MFU_GHOST); fid.has_value()) {
     return fid;
   }
-  return TryEvictFrom(mru_, mru_ghost_, ArcStatus::MRU_GHOST);
+  return TryEvictFrom(&mru_, &mru_ghost_, ArcStatus::MRU_GHOST);
 }
 
 void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_unused]] AccessType access_type) {
-  std::lock_guard<std::mutex> guard(latch_);
+  std::scoped_lock<std::mutex> guard(latch_);
   if (replacer_size_ == 0) {
     return;
   }
@@ -127,13 +127,11 @@ void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_u
       ghost_map_.erase(drop_pid);
       ghost_iters_.erase(drop_pid);
     }
-  } else if (l1_size < replacer_size_ && total_size >= 2 * replacer_size_) {
-    if (!mfu_ghost_.empty()) {
-      page_id_t drop_pid = mfu_ghost_.back();
-      mfu_ghost_.pop_back();
-      ghost_map_.erase(drop_pid);
-      ghost_iters_.erase(drop_pid);
-    }
+  } else if (total_size >= 2 * replacer_size_ && !mfu_ghost_.empty()) {
+    page_id_t drop_pid = mfu_ghost_.back();
+    mfu_ghost_.pop_back();
+    ghost_map_.erase(drop_pid);
+    ghost_iters_.erase(drop_pid);
   }
 
   mru_.push_front(frame_id);
@@ -142,8 +140,9 @@ void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_u
 }
 
 void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {
-  std::lock_guard<std::mutex> guard(latch_);
-  BUSTUB_ENSURE(frame_id >= 0 && static_cast<size_t>(frame_id) <= replacer_size_, "invalid frame id");
+  std::scoped_lock<std::mutex> guard(latch_);
+  bool in_range = frame_id >= 0 && static_cast<size_t>(frame_id) <= replacer_size_;
+  BUSTUB_ENSURE(in_range, "invalid frame id");
   auto it = alive_map_.find(frame_id);
   if (it == alive_map_.end()) {
     return;
@@ -161,7 +160,7 @@ void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {
 }
 
 void ArcReplacer::Remove(frame_id_t frame_id) {
-  std::lock_guard<std::mutex> guard(latch_);
+  std::scoped_lock<std::mutex> guard(latch_);
   auto it = alive_map_.find(frame_id);
   if (it == alive_map_.end()) {
     return;
@@ -181,7 +180,7 @@ void ArcReplacer::Remove(frame_id_t frame_id) {
 }
 
 auto ArcReplacer::Size() -> size_t {
-  std::lock_guard<std::mutex> guard(latch_);
+  std::scoped_lock<std::mutex> guard(latch_);
   return curr_size_;
 }
 

@@ -109,7 +109,7 @@ auto BufferPoolManager::Size() const -> size_t { return num_frames_; }
 auto BufferPoolManager::NewPage() -> page_id_t { return next_page_id_.fetch_add(1); }
 
 auto BufferPoolManager::DeletePage(page_id_t page_id) -> bool {
-  std::lock_guard<std::mutex> guard(*bpm_latch_);
+  std::scoped_lock<std::mutex> guard(*bpm_latch_);
 
   auto it = page_table_.find(page_id);
   if (it != page_table_.end()) {
@@ -129,11 +129,11 @@ auto BufferPoolManager::DeletePage(page_id_t page_id) -> bool {
   return true;
 }
 
-void BufferPoolManager::WriteBackFrame(page_id_t page_id, char *data) {
+void BufferPoolManager::WriteBackFrame(page_id_t page_id, FrameHeader *frame) {
   auto promise = disk_scheduler_->CreatePromise();
   auto fut = promise.get_future();
   std::vector<DiskRequest> reqs;
-  reqs.push_back(DiskRequest{/*is_write_=*/true, data, page_id, std::move(promise)});
+  reqs.push_back(DiskRequest{/*is_write_=*/true, frame->data_.data(), page_id, std::move(promise)});
   disk_scheduler_->Schedule(reqs);
   fut.get();
 }
@@ -287,11 +287,13 @@ auto BufferPoolManager::FlushPageUnsafe(page_id_t page_id) -> bool {
 
   auto frame = frames_[it->second];
   // Clear dirty bit before I/O so concurrent writes aren't lost.
+  bool should_write = frame->is_dirty_;
   frame->is_dirty_ = false;
-  char *data = frame->data_.data();
   bpm_lock.unlock();
 
-  WriteBackFrame(page_id, data);
+  if (should_write) {
+    WriteBackFrame(page_id, frame.get());
+  }
   return true;
 }
 
@@ -311,7 +313,7 @@ auto BufferPoolManager::FlushPage(page_id_t page_id) -> bool {
   {
     std::unique_lock<std::shared_mutex> page_lock(frame->rwlatch_);
     if (frame->is_dirty_) {
-      WriteBackFrame(page_id, frame->data_.data());
+      WriteBackFrame(page_id, frame.get());
       frame->is_dirty_ = false;
     }
   }
@@ -326,24 +328,23 @@ auto BufferPoolManager::FlushPage(page_id_t page_id) -> bool {
 void BufferPoolManager::FlushAllPagesUnsafe() {
   std::vector<std::pair<page_id_t, std::shared_ptr<FrameHeader>>> entries;
   {
-    std::lock_guard<std::mutex> guard(*bpm_latch_);
+    std::scoped_lock<std::mutex> guard(*bpm_latch_);
     entries.reserve(page_table_.size());
     for (const auto &[pid, fid] : page_table_) {
       entries.emplace_back(pid, frames_[fid]);
     }
   }
 
-  // TODO: revisit after check-tests (skip clean pages here)
   for (auto &[pid, frame] : entries) {
     frame->is_dirty_ = false;
-    WriteBackFrame(pid, frame->data_.data());
+    WriteBackFrame(pid, frame.get());
   }
 }
 
 void BufferPoolManager::FlushAllPages() {
   std::vector<page_id_t> page_ids;
   {
-    std::lock_guard<std::mutex> guard(*bpm_latch_);
+    std::scoped_lock<std::mutex> guard(*bpm_latch_);
     page_ids.reserve(page_table_.size());
     for (const auto &[pid, fid] : page_table_) {
       page_ids.push_back(pid);
@@ -356,7 +357,7 @@ void BufferPoolManager::FlushAllPages() {
 }
 
 auto BufferPoolManager::GetPinCount(page_id_t page_id) -> std::optional<size_t> {
-  std::lock_guard<std::mutex> guard(*bpm_latch_);
+  std::scoped_lock<std::mutex> guard(*bpm_latch_);
   auto it = page_table_.find(page_id);
   if (it == page_table_.end()) {
     return std::nullopt;
