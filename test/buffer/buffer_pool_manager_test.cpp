@@ -428,4 +428,26 @@ TEST(BufferPoolManagerTest, DISABLED_EvictableTest) {
   }
 }
 
+TEST(BufferPoolManagerTest, DeletePinnedPageTest) {
+  auto disk_manager = std::make_shared<DiskManager>(db_fname);
+  auto bpm = std::make_shared<BufferPoolManager>(FRAMES, disk_manager.get());
+
+  const page_id_t pid = bpm->NewPage();
+  {
+    auto guard = bpm->WritePage(pid);
+    CopyString(guard.GetDataMut(), "pinned");
+    ASSERT_EQ(1, bpm->GetPinCount(pid));
+    ASSERT_FALSE(bpm->DeletePage(pid));
+    ASSERT_EQ(1, bpm->GetPinCount(pid));
+  }
+
+  ASSERT_EQ(0, bpm->GetPinCount(pid));
+  ASSERT_TRUE(bpm->DeletePage(pid));
+  ASSERT_FALSE(bpm->GetPinCount(pid).has_value());
+
+  disk_manager->ShutDown();
+  remove(db_fname);
+  remove(disk_manager->GetLogFileName());
+}
+
 }  // namespace bustub
