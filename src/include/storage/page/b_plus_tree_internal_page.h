@@ -64,6 +64,29 @@ class BPlusTreeInternalPage : public BPlusTreePage {
 
   auto ValueAt(int index) const -> ValueType;
 
+  void SetValueAt(int index, const ValueType &value);
+
+  auto Lookup(const KeyType &key, const KeyComparator &comparator) const -> ValueType;
+
+  auto ChildIndex(const KeyType &key, const KeyComparator &comparator) const -> int;
+
+  void PopulateNewRoot(const ValueType &old_value, const KeyType &new_key, const ValueType &new_value);
+
+  auto InsertNodeAfter(const ValueType &old_value, const KeyType &new_key, const ValueType &new_value) -> int;
+
+  void InsertAt(int index, const KeyType &key, const ValueType &value);
+
+  void RemoveAt(int index);
+
+  auto SplitAndInsert(BPlusTreeInternalPage *recipient, const KeyType &new_key, const ValueType &new_value,
+                      const KeyComparator &comparator) -> KeyType;
+
+  void MoveAllTo(BPlusTreeInternalPage *recipient, const KeyType &middle_key);
+
+  void MoveFirstToEndOf(BPlusTreeInternalPage *recipient, const KeyType &middle_key);
+
+  void MoveLastToFrontOf(BPlusTreeInternalPage *recipient, const KeyType &middle_key);
+
   /**
    * @brief For test only, return a string representing all keys in
    * this internal page, formatted as "(key1,key2,key3,...)"
