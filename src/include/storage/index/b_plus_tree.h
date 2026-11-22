@@ -128,6 +128,12 @@ class BPlusTree {
 
   auto ToPrintableBPlusTree(page_id_t root_id) -> PrintableBPlusTree;
 
+  void ReleaseAncestors(Context *ctx);
+  void ReleaseAll(Context *ctx);
+  auto InsertPessimistic(const KeyType &key, const ValueType &value) -> bool;
+  void RemovePessimistic(const KeyType &key);
+  void RebalanceInternal(Context *ctx);
+
   // member variable
   std::string index_name_;
   KeyComparator comparator_;
