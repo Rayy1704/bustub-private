@@ -393,32 +393,45 @@ void BPLUSTREE_TYPE::Remove(const KeyType &key) { RemovePessimistic(key); }
 /*****************************************************************************
  * INDEX ITERATOR
  *****************************************************************************/
-/**
- * @brief Input parameter is void, find the leftmost leaf page first, then construct
- * index iterator
- *
- * You may want to implement this while implementing Task #3.
- *
- * @return : index iterator
- */
 FULL_INDEX_TEMPLATE_ARGUMENTS
-auto BPLUSTREE_TYPE::Begin() -> INDEXITERATOR_TYPE { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+auto BPLUSTREE_TYPE::Begin() -> INDEXITERATOR_TYPE {
+  auto header_guard = bpm_->ReadPage(header_page_id_);
+  page_id_t cur_pid = header_guard.template As<BPlusTreeHeaderPage>()->root_page_id_;
+  if (cur_pid == INVALID_PAGE_ID) {
+    return End();
+  }
 
-/**
- * @brief Input parameter is low key, find the leaf page that contains the input key
- * first, then construct index iterator
- * @return : index iterator
- */
-FULL_INDEX_TEMPLATE_ARGUMENTS
-auto BPLUSTREE_TYPE::Begin(const KeyType &key) -> INDEXITERATOR_TYPE { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+  auto guard = bpm_->ReadPage(cur_pid);
+  header_guard.Drop();
+  while (!guard.template As<BPlusTreePage>()->IsLeafPage()) {
+    page_id_t child_pid = guard.template As<InternalPage>()->ValueAt(0);
+    auto child_guard = bpm_->ReadPage(child_pid);
+    guard = std::move(child_guard);
+  }
+  return INDEXITERATOR_TYPE(bpm_, std::move(guard), 0);
+}
 
-/**
- * @brief Input parameter is void, construct an index iterator representing the end
- * of the key/value pair in the leaf node
- * @return : index iterator
- */
 FULL_INDEX_TEMPLATE_ARGUMENTS
-auto BPLUSTREE_TYPE::End() -> INDEXITERATOR_TYPE { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+auto BPLUSTREE_TYPE::Begin(const KeyType &key) -> INDEXITERATOR_TYPE {
+  auto header_guard = bpm_->ReadPage(header_page_id_);
+  page_id_t cur_pid = header_guard.template As<BPlusTreeHeaderPage>()->root_page_id_;
+  if (cur_pid == INVALID_PAGE_ID) {
+    return End();
+  }
+
+  auto guard = bpm_->ReadPage(cur_pid);
+  header_guard.Drop();
+  while (!guard.template As<BPlusTreePage>()->IsLeafPage()) {
+    page_id_t child_pid = guard.template As<InternalPage>()->Lookup(key, comparator_);
+    auto child_guard = bpm_->ReadPage(child_pid);
+    guard = std::move(child_guard);
+  }
+  int idx = guard.template As<LeafPage>()->KeyIndex(key, comparator_);
+  return INDEXITERATOR_TYPE(bpm_, std::move(guard), idx);
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+auto BPLUSTREE_TYPE::End() -> INDEXITERATOR_TYPE { return INDEXITERATOR_TYPE(); }
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
 auto BPLUSTREE_TYPE::GetRootPageId() -> page_id_t {
