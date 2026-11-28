@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include <algorithm>
 #include <sstream>
 
 #include "common/exception.h"
@@ -80,12 +81,13 @@ auto B_PLUS_TREE_LEAF_PAGE_TYPE::IsTombstoned(int index) const -> bool {
 FULL_INDEX_TEMPLATE_ARGUMENTS
 auto B_PLUS_TREE_LEAF_PAGE_TYPE::RemoveTombstone(size_t index) -> bool {
   if constexpr (LEAF_PAGE_TOMB_CNT > 0) {
-    for (size_t i = 0; i < num_tombstones_; i++) {
+    size_t count = std::min<size_t>(num_tombstones_, LEAF_PAGE_TOMB_CNT);
+    for (size_t i = 0; i < count; i++) {
       if (tombstones_[i] == index) {
-        for (size_t j = i + 1; j < num_tombstones_; j++) {
+        for (size_t j = i + 1; j < count; j++) {
           tombstones_[j - 1] = tombstones_[j];
         }
-        num_tombstones_--;
+        num_tombstones_ = count - 1;
         return true;
       }
     }
@@ -115,18 +117,20 @@ void B_PLUS_TREE_LEAF_PAGE_TYPE::ErasePhysical(int index) {
 FULL_INDEX_TEMPLATE_ARGUMENTS
 void B_PLUS_TREE_LEAF_PAGE_TYPE::AppendTombstone(size_t index) {
   if constexpr (LEAF_PAGE_TOMB_CNT > 0) {
-    if (num_tombstones_ == LEAF_PAGE_TOMB_CNT) {
+    if (num_tombstones_ >= LEAF_PAGE_TOMB_CNT) {
       size_t victim = tombstones_[0];
-      for (size_t i = 1; i < num_tombstones_; i++) {
+      for (size_t i = 1; i < LEAF_PAGE_TOMB_CNT; i++) {
         tombstones_[i - 1] = tombstones_[i];
       }
-      num_tombstones_--;
+      num_tombstones_ = LEAF_PAGE_TOMB_CNT - 1;
       ErasePhysical(static_cast<int>(victim));
       if (index > victim) {
         index--;
       }
     }
-    tombstones_[num_tombstones_++] = index;
+    if (num_tombstones_ < LEAF_PAGE_TOMB_CNT) {
+      tombstones_[num_tombstones_++] = index;
+    }
   }
 }
 
@@ -135,7 +139,7 @@ auto B_PLUS_TREE_LEAF_PAGE_TYPE::KeyIndex(const KeyType &key, const KeyComparato
   int lo = 0;
   int hi = GetSize();
   while (lo < hi) {
-    int mid = lo + (hi - lo) / 2;
+    int mid = lo + ((hi - lo) / 2);
     if (comparator(key_array_[mid], key) < 0) {
       lo = mid + 1;
     } else {

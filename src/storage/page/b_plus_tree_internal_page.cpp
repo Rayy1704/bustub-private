@@ -57,7 +57,7 @@ auto B_PLUS_TREE_INTERNAL_PAGE_TYPE::ChildIndex(const KeyType &key, const KeyCom
   int lo = 1;
   int hi = GetSize();
   while (lo < hi) {
-    int mid = lo + (hi - lo) / 2;
+    int mid = lo + ((hi - lo) / 2);
     if (comparator(key_array_[mid], key) <= 0) {
       lo = mid + 1;
     } else {

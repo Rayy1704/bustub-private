@@ -130,7 +130,9 @@ class BPlusTree {
 
   void ReleaseAncestors(Context *ctx);
   void ReleaseAll(Context *ctx);
+  auto InsertOptimistic(const KeyType &key, const ValueType &value) -> std::optional<bool>;
   auto InsertPessimistic(const KeyType &key, const ValueType &value) -> bool;
+  auto RemoveOptimistic(const KeyType &key) -> bool;
   void RemovePessimistic(const KeyType &key);
   void RebalanceInternal(Context *ctx);
 

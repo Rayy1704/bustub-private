@@ -183,7 +183,56 @@ auto BPLUSTREE_TYPE::InsertPessimistic(const KeyType &key, const ValueType &valu
 }
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
+auto BPLUSTREE_TYPE::InsertOptimistic(const KeyType &key, const ValueType &value) -> std::optional<bool> {
+  auto header_guard = bpm_->ReadPage(header_page_id_);
+  page_id_t cur_pid = header_guard.template As<BPlusTreeHeaderPage>()->root_page_id_;
+  if (cur_pid == INVALID_PAGE_ID) {
+    return std::nullopt;
+  }
+
+  auto cur_guard = bpm_->ReadPage(cur_pid);
+  if (cur_guard.template As<BPlusTreePage>()->IsLeafPage()) {
+    cur_guard.Drop();
+    auto leaf_guard = bpm_->WritePage(cur_pid);
+    header_guard.Drop();
+    auto *leaf = leaf_guard.template AsMut<LeafPage>();
+    int idx = leaf->KeyIndex(key, comparator_);
+    bool exists_physically = idx < leaf->GetSize() && comparator_(leaf->KeyAt(idx), key) == 0;
+    if (exists_physically || leaf->GetSize() + 1 < leaf->GetMaxSize()) {
+      return leaf->Insert(key, value, comparator_);
+    }
+    return std::nullopt;
+  }
+
+  header_guard.Drop();
+  while (true) {
+    auto *internal = cur_guard.template As<InternalPage>();
+    page_id_t child_pid = internal->Lookup(key, comparator_);
+    auto child_guard = bpm_->ReadPage(child_pid);
+    if (!child_guard.template As<BPlusTreePage>()->IsLeafPage()) {
+      cur_guard = std::move(child_guard);
+      continue;
+    }
+
+    // Hold parent read latch while upgrading child to write latch so child cannot split or vanish.
+    child_guard.Drop();
+    auto leaf_guard = bpm_->WritePage(child_pid);
+    cur_guard.Drop();
+    auto *leaf = leaf_guard.template AsMut<LeafPage>();
+    int idx = leaf->KeyIndex(key, comparator_);
+    bool exists_physically = idx < leaf->GetSize() && comparator_(leaf->KeyAt(idx), key) == 0;
+    if (exists_physically || leaf->GetSize() + 1 < leaf->GetMaxSize()) {
+      return leaf->Insert(key, value, comparator_);
+    }
+    return std::nullopt;
+  }
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
 auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool {
+  if (auto res = InsertOptimistic(key, value); res.has_value()) {
+    return res.value();
+  }
   return InsertPessimistic(key, value);
 }
 
@@ -388,7 +437,58 @@ void BPLUSTREE_TYPE::RemovePessimistic(const KeyType &key) {
 }
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
-void BPLUSTREE_TYPE::Remove(const KeyType &key) { RemovePessimistic(key); }
+auto BPLUSTREE_TYPE::RemoveOptimistic(const KeyType &key) -> bool {
+  auto header_guard = bpm_->ReadPage(header_page_id_);
+  page_id_t cur_pid = header_guard.template As<BPlusTreeHeaderPage>()->root_page_id_;
+  if (cur_pid == INVALID_PAGE_ID) {
+    return true;
+  }
+
+  auto cur_guard = bpm_->ReadPage(cur_pid);
+  if (cur_guard.template As<BPlusTreePage>()->IsLeafPage()) {
+    cur_guard.Drop();
+    auto leaf_guard = bpm_->WritePage(cur_pid);
+    header_guard.Drop();
+    auto *leaf = leaf_guard.template AsMut<LeafPage>();
+    bool has_tomb_room = LEAF_PAGE_TOMB_CNT > 0 && leaf->GetTombstoneCount() < LEAF_PAGE_TOMB_CNT;
+    if (has_tomb_room || leaf->GetSize() > 1) {
+      leaf->Remove(key, comparator_);
+      return true;
+    }
+    ValueType tmp;
+    return !leaf->Lookup(key, &tmp, comparator_);
+  }
+
+  header_guard.Drop();
+  while (true) {
+    auto *internal = cur_guard.template As<InternalPage>();
+    page_id_t child_pid = internal->Lookup(key, comparator_);
+    auto child_guard = bpm_->ReadPage(child_pid);
+    if (!child_guard.template As<BPlusTreePage>()->IsLeafPage()) {
+      cur_guard = std::move(child_guard);
+      continue;
+    }
+
+    child_guard.Drop();
+    auto leaf_guard = bpm_->WritePage(child_pid);
+    cur_guard.Drop();
+    auto *leaf = leaf_guard.template AsMut<LeafPage>();
+    bool has_tomb_room = LEAF_PAGE_TOMB_CNT > 0 && leaf->GetTombstoneCount() < LEAF_PAGE_TOMB_CNT;
+    if (has_tomb_room || leaf->GetSize() > leaf->GetMinSize()) {
+      leaf->Remove(key, comparator_);
+      return true;
+    }
+    ValueType tmp;
+    return !leaf->Lookup(key, &tmp, comparator_);
+  }
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+void BPLUSTREE_TYPE::Remove(const KeyType &key) {
+  if (!RemoveOptimistic(key)) {
+    RemovePessimistic(key);
+  }
+}
 
 /*****************************************************************************
  * INDEX ITERATOR
